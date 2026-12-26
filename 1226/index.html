@@ -695,6 +695,47 @@
       }
       .back-btn { display: inline-flex; }
     }
+
+    /* v2: multi-line live replies & clean API settings */
+    .bubble { white-space: pre-wrap; }
+    .modal-card { max-height: 90dvh; overflow-y: auto; }
+    .field-group { display: flex; flex-direction: column; gap: 5px; }
+    .field-label-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 700;
+      color: #334155;
+    }
+    .conn-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 10.5px;
+      font-weight: 700;
+      color: #64748b;
+    }
+    .conn-badge::before {
+      content: '';
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #cbd5e1;
+      display: inline-block;
+    }
+    .conn-badge.ok { color: #0f766e; }
+    .conn-badge.ok::before { background: #14b8a6; }
+    .field-row { display: flex; gap: 6px; }
+    .field-row .url-inp { flex: 1; min-width: 0; }
+    .field-row .pin-inp { width: 88px; flex-shrink: 0; }
+    .modal-divider {
+      height: 1px;
+      background: #e2e8f0;
+      margin: 2px 0;
+    }
+    .mode-pill.partial { background: #e0f2fe; color: #0369a1; }
+    .typing-bubble { color: #64748b !important; font-style: normal; }
   </style>
 </head>
 <body>
@@ -766,11 +807,51 @@
   <!-- SETTINGS MODAL -->
   <div class="modal-backdrop" id="settings-modal" role="dialog" aria-modal="true" aria-labelledby="st-title">
     <div class="modal-card">
-      <h2 id="st-title">AI 응답 설정 (선택)</h2>
-      <p>비워두면 역할별 체험 응답으로 바로 동작합니다. 무료 Gemini API 키를 넣으면 실제 AI 응답 모드로 자동 전환됩니다. (브라우저에만 저장)</p>
-      <input type="password" class="modal-input" id="api-key-input" placeholder="AIza..." />
+      <h2 id="st-title">실시간 연동 · AI 설정</h2>
+      <p>Google 시트 Apps Script <code>/exec</code> 주소를 넣으면 API 키 없이도 실제 데이터로 바로 답장합니다. (이 브라우저에만 저장)</p>
+
+      <div class="field-group">
+        <div class="field-label-row">
+          <span>가계부 API URL</span>
+          <span class="conn-badge" id="status-ledger">미설정</span>
+        </div>
+        <div class="field-row">
+          <input type="url" class="modal-input url-inp" id="ledger-url-input" placeholder="https://script.google.com/macros/s/.../exec" />
+          <input type="password" class="modal-input pin-inp" id="ledger-pin-input" placeholder="PIN(선택)" />
+        </div>
+      </div>
+
+      <div class="field-group">
+        <div class="field-label-row">
+          <span>주문·재고 API URL</span>
+          <span class="conn-badge" id="status-inv">미설정</span>
+        </div>
+        <div class="field-row">
+          <input type="url" class="modal-input url-inp" id="inv-url-input" placeholder="https://script.google.com/macros/s/.../exec" />
+          <input type="password" class="modal-input pin-inp" id="inv-pin-input" placeholder="PIN(선택)" />
+        </div>
+      </div>
+
+      <div class="field-group">
+        <div class="field-label-row">
+          <span>모임회비 API URL</span>
+          <span class="conn-badge" id="status-club">미설정</span>
+        </div>
+        <input type="url" class="modal-input" id="club-url-input" placeholder="https://script.google.com/macros/s/.../exec" />
+      </div>
+
+      <div class="modal-divider"></div>
+
+      <div class="field-group">
+        <div class="field-label-row">
+          <span>Gemini API 키 (선택)</span>
+          <span class="conn-badge" id="status-gemini">미설정</span>
+        </div>
+        <input type="password" class="modal-input" id="api-key-input" placeholder="AIza... (넣으면 조회 데이터 기반 AI 자연어 답변)" />
+      </div>
+
       <div class="modal-actions">
-        <button type="button" class="icon-text-btn" id="btn-key-clear">삭제</button>
+        <button type="button" class="icon-text-btn" id="btn-key-clear">초기화</button>
         <button type="button" class="icon-text-btn" id="btn-key-close">닫기</button>
         <button type="button" class="btn-save" id="btn-key-save">저장</button>
       </div>
@@ -783,10 +864,17 @@
     (function () {
       'use strict';
 
+      const DEFAULT_CLUB_API_URL = 'https://script.google.com/macros/s/AKfycbxeyUIc-gBvZEAjWZLUMExr1sjr2Fv0DQJ62aRaWc9tcXbcq8CJVE4fiMjGCndwBjDvvA/exec';
+
       const STORE = {
         history: 'agent_talk_history_v1',
         unread: 'agent_talk_unread_v1',
-        apiKey: 'agent_talk_gemini_key_v1'
+        apiKey: 'agent_talk_gemini_key_v1',
+        ledgerUrl: 'agent_talk_ledger_url_v2',
+        ledgerPin: 'agent_talk_ledger_pin_v2',
+        invUrl: 'agent_talk_inv_url_v2',
+        invPin: 'agent_talk_inv_pin_v2',
+        clubUrl: 'agent_talk_club_url_v2'
       };
 
       const ALL_LINKS = {
@@ -828,16 +916,16 @@
           name: '가계부 팀장',
           badge: '가계',
           bg: '#fef3c7',
-          role: '카드 내역 입력(기타 칸 공란), 캘린더(23:55~23:59, 주황, 알림 0개), 모임회비 조회',
+          role: '카드 내역 입력(기타 칸 공란), 캘린더(23:55~23:59, 주황, 알림 0개), 모임회비·가계부 실시간 조회',
           links: [ALL_LINKS.ledgerApp, ALL_LINKS.ledgerSheet, ALL_LINKS.clubSheet],
           chips: [
-            '오늘 지출내역 입력해줘 (기타 칸 비움)',
-            '이번 달 신한카드(네이버페이) 실적 얼마 남았어?',
-            '모임회비 2026년 잔액이랑 미납 알려줘'
+            '모임회비 잔액이랑 미납 알려줘',
+            '이번 달 지출·수입·잔액 조회해줘',
+            '이번 달 신한카드(네이버페이) 실적 얼마야?'
           ],
           reply(text) {
-            if (text.includes('신한') || text.includes('실적')) return '신한카드(네이버페이) 이번 달 누적 실적 바로 확인해서 남은 금액 알려드릴게요.';
-            if (text.includes('회비') || text.includes('미납')) return '모임회비 사용내역 시트 기준으로 2026년 잔액과 미납자 확인하겠습니다!';
+            if (text.includes('신한') || text.includes('실적')) return '신한카드(네이버페이) 이번 달 누적 실적 확인하려면 설정에서 가계부 API URL을 넣어주세요!';
+            if (text.includes('회비') || text.includes('모임') || text.includes('미납')) return '모임회비 실시간 시트 조회가 준비되어 있어요. 다시 물어보시면 바로 불러올게요!';
             return '확인! 기타 칸은 비워두고 캘린더(23:55~23:59, 주황색, 알림 0개) 기준으로 준비할게요.';
           }
         },
@@ -846,17 +934,17 @@
           name: '주문·재고 팀장',
           badge: '재고',
           bg: '#dcfce7',
-          role: '세명기업·명성종합상사·금성빠우·별도구매 발주·입출고·재고 정리',
+          role: '세명기업·명성종합상사·금성빠우·별도구매 발주·입출고·재고 실시간 조회',
           links: [ALL_LINKS.invApp, ALL_LINKS.invSheet, ALL_LINKS.pwaInv],
           chips: [
             '현재 재고 있는 품목만 최신순 정리해줘',
-            '4개 업체 이번 달 발주 합계 알려줘',
-            '신규 입고 내역 시트에 반영해줘'
+            '대진 재고현황좀',
+            '4개 업체 이번 달 발주 합계 알려줘'
           ],
           reply(text) {
-            if (text.includes('합계') || text.includes('세명') || text.includes('업체')) return '세명기업·명성종합상사·금성빠우·별도구매 이번 달 합계 업체별로 집계할게요.';
+            if (text.includes('합계') || text.includes('세명') || text.includes('업체')) return '설정에서 주문·재고 Apps Script URL을 넣어주시면 4개 업체 합계를 실시간으로 바로 집계할게요!';
             if (text.includes('입고')) return '신규 입고 내역 받아서 2027 통합관리 시트 날짜순으로 반영 준비할게요!';
-            return '현재 재고 남아 있는 품목만 최근 날짜순으로 깔끔하게 뽑아드릴게요.';
+            return '설정에서 주문·재고 Apps Script URL을 넣어주시면 실시간 재고를 바로 조회할게요!';
           }
         },
         dev: {
@@ -872,7 +960,7 @@
             '기존 주소 유지하면서 배포하는 법 알려줘'
           ],
           reply(text) {
-            if (text.includes('배포')) return '기존 주소랑 앱 아이콘 유지하면서 Cloudflare Pages / GitHub Pages 업데이트하는 순서 정리해 드릴게요.';
+            if (text.includes('배포')) return '기존 주소랑 앱 아이콘 유지하면서 GitHub Pages(1226 폴더)나 Cloudflare Pages에 파일만 교체해 배포하면 됩니다!';
             if (text.includes('링크') || text.includes('Code_API')) return '최신 Code_API.gs, index.html, sw.js 드라이브 링크 한 번에 묶어드릴게요.';
             return '알겠습니다! 코드 수정하기 전에 먼저 시안 화면부터 공유드릴게요.';
           }
@@ -902,15 +990,15 @@
           name: '전체 단톡방',
           count: 6,
           isGroup: true,
-          role: '5명 팀장이 모두 모여 있는 업무 단톡방입니다. @가계부, @주문 등 멘션이나 키워드에 따라 해당 팀장이 답장합니다.',
+          role: '5명 팀장이 모두 모여 있는 업무 단톡방입니다. @가계부, @주문 등 멘션이나 키워드에 따라 담당 팀장이 실시간 데이터를 조회해 답장합니다.',
           links: [
             ALL_LINKS.ledgerApp, ALL_LINKS.ledgerSheet, ALL_LINKS.invApp,
             ALL_LINKS.invSheet, ALL_LINKS.clubSheet, ALL_LINKS.pwaInv, ALL_LINKS.reelsMp4
           ],
           chips: [
-            '@가계부 오늘 지출내역 입력해줘 (기타 칸 비움)',
+            '모임회비 잔액이랑 미납 알려줘',
             '@주문 현재 재고 있는 품목만 정리해줘',
-            '오늘 일정이랑 할일 브리핑해줘'
+            '@가계부 이번 달 지출 알려줘'
           ]
         },
         { id: 'secretary', name: AGENTS.secretary.name, count: 2, agent: AGENTS.secretary },
@@ -924,6 +1012,15 @@
       function getKST() {
         const now = new Date();
         return new Date(now.getTime() + (now.getTimezoneOffset() + 540) * 60000);
+      }
+
+      function getCurrentYM() {
+        const d = getKST();
+        return {
+          year: String(d.getFullYear()),
+          month: d.getMonth() + 1,
+          ym: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+        };
       }
 
       function formatKSTDateDivider() {
@@ -941,6 +1038,11 @@
         return `${ampm} ${h12}:${m}`;
       }
 
+      function fmtWon(n) {
+        const num = Number(n) || 0;
+        return num.toLocaleString('ko-KR') + '원';
+      }
+
       // ===== STORAGE =====
       function loadJSON(key, fb) {
         try {
@@ -951,21 +1053,30 @@
       function saveJSON(key, val) {
         try { localStorage.setItem(key, JSON.stringify(val)); } catch (e) {}
       }
+      function loadStr(key, fb) {
+        try {
+          const v = localStorage.getItem(key);
+          return v !== null ? v : fb;
+        } catch (e) { return fb; }
+      }
+      function saveStr(key, val) {
+        try { localStorage.setItem(key, val); } catch (e) {}
+      }
 
       function defaultHistory() {
         const t = formatTime();
         return {
           group: [
-            { id: 'g1', kind: 'bot', agentId: 'secretary', sender: '총괄비서', text: '다들 좋은 하루예요! 단톡방에 @가계부, @주문처럼 멘션하거나 그냥 말씀하셔도 담당 팀장이 바로 답장합니다.', time: t }
+            { id: 'g1', kind: 'bot', agentId: 'secretary', sender: '총괄비서', text: 'v2 실시간 연동 준비 완료! "모임회비 잔액 알려줘"나 "재고 현황 알려줘"처럼 말씀하시면 담당 팀장이 바로 시트를 조회해 답장합니다.', time: t }
           ],
           secretary: [
             { id: 's1', kind: 'bot', agentId: 'secretary', sender: '총괄비서', text: '오늘 일정이나 결제·마감 알림 필요하시면 편하게 톡 주세요.', time: t }
           ],
           ledger: [
-            { id: 'l1', kind: 'bot', agentId: 'ledger', sender: '가계부 팀장', text: '지출내역 보내주시면 기타 칸 비우고 캘린더(23:55~23:59, 주황, 알림 0개) 기준으로 챙겨드릴게요.', time: t }
+            { id: 'l1', kind: 'bot', agentId: 'ledger', sender: '가계부 팀장', text: '모임회비 API는 기본 연결되어 있어요! 가계부 API URL을 설정에 넣으시면 지출·수입·카드 실적도 바로 조회해 드릴게요.', time: t }
           ],
           inventory: [
-            { id: 'i1', kind: 'bot', agentId: 'inventory', sender: '주문·재고 팀장', text: '세명·명성·금성빠우·별도구매 발주나 재고 현황 궁금하시면 말씀하세요!', time: t }
+            { id: 'i1', kind: 'bot', agentId: 'inventory', sender: '주문·재고 팀장', text: '설정에서 주문·재고 API URL을 넣어주시면 세명·명성·금성빠우·별도구매 발주와 재고 현황을 실시간으로 조회할게요!', time: t }
           ],
           dev: [
             { id: 'd1', kind: 'bot', agentId: 'dev', sender: '개발팀장', text: '앱 수정이나 배포 관련 요청은 언제든 남겨주세요. 시안부터 먼저 보여드릴게요.', time: t }
@@ -980,7 +1091,12 @@
         activeRoomId: 'group',
         history: loadJSON(STORE.history, defaultHistory()),
         unread: loadJSON(STORE.unread, { group: 0, secretary: 0, ledger: 1, inventory: 0, dev: 0, reels: 0 }),
-        apiKey: (() => { try { return localStorage.getItem(STORE.apiKey) || ''; } catch (e) { return ''; } })(),
+        apiKey: loadStr(STORE.apiKey, ''),
+        ledgerUrl: loadStr(STORE.ledgerUrl, ''),
+        ledgerPin: loadStr(STORE.ledgerPin, ''),
+        invUrl: loadStr(STORE.invUrl, ''),
+        invPin: loadStr(STORE.invPin, ''),
+        clubUrl: loadStr(STORE.clubUrl, DEFAULT_CLUB_API_URL),
         trayOpen: false
       };
 
@@ -1025,15 +1141,293 @@
         document.body.removeChild(ta);
       }
 
+      function updateConnBadge(id, isOk) {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.textContent = isOk ? '연결됨' : '미설정';
+        el.classList.toggle('ok', Boolean(isOk));
+      }
+
       function renderModePill() {
         const p = document.getElementById('mode-pill');
+        const hasAnySheet = Boolean(state.clubUrl || state.ledgerUrl || state.invUrl);
+        p.classList.remove('live', 'partial');
         if (state.apiKey) {
-          p.textContent = 'Gemini AI';
+          p.textContent = hasAnySheet ? 'AI · 실시간' : 'Gemini AI';
           p.classList.add('live');
+        } else if (hasAnySheet) {
+          p.textContent = '실시간 연동';
+          p.classList.add('partial');
         } else {
           p.textContent = '체험 모드';
-          p.classList.remove('live');
         }
+        updateConnBadge('status-ledger', state.ledgerUrl);
+        updateConnBadge('status-inv', state.invUrl);
+        updateConnBadge('status-club', state.clubUrl);
+        updateConnBadge('status-gemini', state.apiKey);
+      }
+
+      // ===== LIVE APPS SCRIPT FETCHERS =====
+      async function fetchAppsScript(baseUrl, pin) {
+        const cleanUrl = (baseUrl || '').trim();
+        if (!cleanUrl) return { ok: false, reason: 'NO_URL' };
+        let url = cleanUrl;
+        if (pin && pin.trim()) {
+          url += (url.includes('?') ? '&' : '?') + 'pin=' + encodeURIComponent(pin.trim());
+        }
+        try {
+          const res = await fetch(url, { method: 'GET', cache: 'no-store' });
+          if (!res.ok) return { ok: false, reason: 'HTTP', status: res.status };
+          const data = await res.json();
+          if (data && data.ok === false) {
+            return { ok: false, reason: 'API', error: data.error || '응답 오류' };
+          }
+          return { ok: true, data };
+        } catch (err) {
+          return { ok: false, reason: 'NETWORK', error: err && err.message ? err.message : String(err) };
+        }
+      }
+
+      function extractInvKeyword(text) {
+        const cleaned = String(text || '')
+          .replace(/@주문|@재고|@전체/g, ' ')
+          .replace(/재고현황|재고|현황|현재|품목|있는|만|최신순|정리해줘|정리|알려줘|보여줘|좀|조회해줘|조회|이번\s*달|이번달|발주|합계|업체|업체별|입고|출고|내역|시트|확인해줘|확인|해줘|있어\?|있나요/g, ' ')
+          .replace(/[?!.,~'"()]/g, ' ')
+          .trim();
+        const tokens = cleaned.split(/\s+/).filter(w => w.length >= 2);
+        return tokens[0] || '';
+      }
+
+      function formatInventorySummary(data, userText) {
+        const inv = Array.isArray(data.inventory) ? data.inventory : [];
+        const inbounds = Array.isArray(data.inbounds) ? data.inbounds : [];
+        const outbounds = Array.isArray(data.outbounds) ? data.outbounds : [];
+        const orders = data.orders || {};
+
+        // Derive latest movement date per vendor|item
+        const lastDateMap = {};
+        const touch = (row) => {
+          if (!row || !row.date) return;
+          const k = `${String(row.vendor || '').trim()}|${String(row.item || '').trim()}`;
+          if (!lastDateMap[k] || row.date > lastDateMap[k]) lastDateMap[k] = row.date;
+        };
+        inbounds.forEach(touch);
+        outbounds.forEach(touch);
+
+        const stocked = inv
+          .filter(x => Number(x.currentQty) > 0)
+          .map(x => {
+            const k = `${String(x.vendor || '').trim()}|${String(x.item || '').trim()}`;
+            return { ...x, lastDate: lastDateMap[k] || '' };
+          })
+          .sort((a, b) => {
+            if (b.lastDate !== a.lastDate) return b.lastDate.localeCompare(a.lastDate);
+            return Number(b.currentQty) - Number(a.currentQty);
+          });
+
+        const kw = extractInvKeyword(userText);
+        const wantsOrderTotals = /발주|합계|업체/.test(userText);
+        const wantsInOutOnly = !wantsOrderTotals && /(입고|출고)/.test(userText) && !/재고/.test(userText);
+
+        // Vendor monthly order totals
+        const { ym, month } = getCurrentYM();
+        const allOrders = []
+          .concat(orders.mold || [])
+          .concat(orders.supply || [])
+          .concat(orders.abrasive || [])
+          .concat(orders.extra || []);
+        const vendorSums = { '세명기업': 0, '명성종합상사': 0, '금성빠우': 0, '별도구매': 0 };
+        const extraVendors = {};
+        allOrders.forEach(o => {
+          if (!o.date || !o.date.startsWith(ym)) return;
+          const amt = Number(o.amount) || 0;
+          const v = String(o.vendor || '').trim();
+          if (vendorSums.hasOwnProperty(v)) {
+            vendorSums[v] += amt;
+          } else {
+            vendorSums['별도구매'] += amt;
+            if (v) extraVendors[v] = (extraVendors[v] || 0) + amt;
+          }
+        });
+
+        if (wantsInOutOnly) {
+          const isOut = /출고/.test(userText) && !/입고/.test(userText);
+          const list = (isOut ? outbounds : inbounds).slice().sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+          const filtered = kw ? list.filter(x => (x.vendor || '').includes(kw) || (x.item || '').includes(kw)) : list;
+          const top = filtered.slice(0, 8);
+          if (top.length === 0) return `${kw ? `"${kw}" ` : ''}최근 ${isOut ? '출고' : '입고'} 내역이 없습니다.`;
+          const lines = top.map(x => `• ${x.date || '-'} [${x.vendor || '기타'}] ${x.item} ${Number(x.qty).toLocaleString()}개${isOut && x.destination ? ` → ${x.destination}` : ''}`);
+          return `📦 최근 ${isOut ? '출고' : '입고'} 내역${kw ? ` (${kw})` : ''}\n${lines.join('\n')}`;
+        }
+
+        if (wantsOrderTotals && !kw) {
+          const total = Object.values(vendorSums).reduce((a, b) => a + b, 0);
+          return `📊 ${month}월 4개 업체 발주 합계\n• 세명기업: ${fmtWon(vendorSums['세명기업'])}\n• 명성종합상사: ${fmtWon(vendorSums['명성종합상사'])}\n• 금성빠우: ${fmtWon(vendorSums['금성빠우'])}\n• 별도구매: ${fmtWon(vendorSums['별도구매'])}\n합계: ${fmtWon(total)}`;
+        }
+
+        if (kw) {
+          const matches = stocked.filter(x =>
+            (x.vendor || '').toLowerCase().includes(kw.toLowerCase()) ||
+            (x.item || '').toLowerCase().includes(kw.toLowerCase())
+          );
+          if (matches.length === 0) {
+            return `현재 재고(0개 초과) 중 "${kw}"에 해당하는 품목이 없어요.`;
+          }
+          const lines = matches.slice(0, 12).map(x =>
+            `• [${x.vendor || '기타'}] ${x.item}: ${Number(x.currentQty).toLocaleString()}개${x.lastDate ? ` (${x.lastDate.slice(5)})` : ''}`
+          );
+          const more = matches.length > 12 ? `\n외 ${matches.length - 12}건` : '';
+          return `📦 "${kw}" 현재 재고 (${matches.length}건)\n${lines.join('\n')}${more}`;
+        }
+
+        const topItems = stocked.slice(0, 10);
+        const itemLines = topItems.length > 0
+          ? topItems.map(x => `• [${x.vendor || '기타'}] ${x.item}: ${Number(x.currentQty).toLocaleString()}개${x.lastDate ? ` (${x.lastDate.slice(5)})` : ''}`).join('\n')
+          : '• 현재 재고 남아 있는 품목이 없습니다.';
+        const more = stocked.length > 10 ? `\n외 ${stocked.length - 10}건` : '';
+        const vTotal = Object.values(vendorSums).reduce((a, b) => a + b, 0);
+        return `📦 현재 재고 현황 (총 ${stocked.length}건 · 최신순)\n${itemLines}${more}\n\n📊 ${month}월 발주 합계 (${fmtWon(vTotal)})\n• 세명 ${fmtWon(vendorSums['세명기업'])} / 명성 ${fmtWon(vendorSums['명성종합상사'])}\n• 금성 ${fmtWon(vendorSums['금성빠우'])} / 별도 ${fmtWon(vendorSums['별도구매'])}`;
+      }
+
+      function formatClubSummary(data, userText) {
+        const yearsObj = data.years || {};
+        const avail = Array.isArray(data.availableYears) && data.availableYears.length
+          ? data.availableYears
+          : Object.keys(yearsObj).sort();
+
+        const pickYears = avail.filter(y => y === '2026' || y === '2027');
+        const targetYears = pickYears.length ? pickYears : avail.slice(-2);
+
+        const sections = [];
+        targetYears.forEach(yr => {
+          const yData = yearsObj[yr] || (yr === data.defaultYear ? data : null);
+          if (!yData || !yData.summary) return;
+          const s = yData.summary;
+          const unpaidArr = Array.isArray(yData.unpaid) ? yData.unpaid : [];
+          let unpaidText = '없음';
+          if (unpaidArr.length > 0) {
+            unpaidText = unpaidArr.slice(0, 4).map(u => `${u.monthLabel || (u.month + '월')}: ${(u.members || []).join(',')}`).join(' / ');
+            if (unpaidArr.length > 4) unpaidText += ` 외 ${unpaidArr.length - 4}개월`;
+          }
+          sections.push(
+            `[${yr}년]\n• 이월금: ${fmtWon(s.carryover)}\n• 수입: ${fmtWon(s.totalIncome)} (회비 ${fmtWon(s.totalDues)}${s.totalInterest ? ` + 이자 ${fmtWon(s.totalInterest)}` : ''})\n• 지출: ${fmtWon(s.totalExpense)}\n• 현재 잔액: ${fmtWon(s.currentBalance)}\n• 미납/미기재: ${unpaidText}`
+          );
+        });
+
+        if (sections.length === 0) return '모임회비 시트에서 연도별 요약 데이터를 찾지 못했어요.';
+        return `💰 모임회비 실시간 현황\n${sections.join('\n\n')}`;
+      }
+
+      function formatLedgerSummary(data, userText) {
+        const { year, month } = getCurrentYM();
+        const yearRows = (data.summary && (data.summary[year] || data.summary[Number(year)])) || [];
+        let mRow = null;
+        if (Array.isArray(yearRows)) {
+          mRow = yearRows.find(r => Number(r.month) === month || String(r.monthLabel || '').startsWith(month + '월')) || yearRows[month - 1];
+        }
+        const tx = Array.isArray(data.transactions) ? data.transactions : [];
+        const ymPrefix = `${year}-${String(month).padStart(2, '0')}`;
+        const monthTx = tx.filter(t => String(t.date || '').startsWith(ymPrefix));
+        const monthExpenseFromTx = monthTx.reduce((acc, t) => acc + (Number(t.amount) || 0), 0);
+
+        const wantsCard = /카드|실적|신한|국민|효원/.test(userText);
+        if (wantsCard) {
+          const lines = [];
+          const sc = data.shinhan_calc || {};
+          if (sc.dec_bill_1112_1211 !== undefined) {
+            lines.push(`• 신한 12월 청구(11/12~12/11): ${fmtWon(sc.dec_bill_1112_1211)}`);
+            lines.push(`• 신한 1월 예정(순청구): ${fmtWon(sc.jan_net_bill)} (선결제 차감 ${fmtWon(sc.jan_prepay_deduct)})`);
+          }
+          if (data.hyowon_jan_bill !== undefined) {
+            lines.push(`• 국민(효원) 1월 예정: ${fmtWon(data.hyowon_jan_bill)}`);
+          }
+          const byPay = {};
+          monthTx.forEach(t => {
+            const p = String(t.payment || '기타').trim();
+            byPay[p] = (byPay[p] || 0) + (Number(t.amount) || 0);
+          });
+          Object.keys(byPay).sort((a, b) => byPay[b] - byPay[a]).slice(0, 5).forEach(p => {
+            lines.push(`• ${p} (${month}월 사용): ${fmtWon(byPay[p])}`);
+          });
+          if (lines.length === 0) return `${month}월 카드 실적 내역이 아직 없습니다.`;
+          return `💳 ${year}년 ${month}월 카드·실적 요약\n${lines.join('\n')}`;
+        }
+
+        const incVal = mRow ? (Number(mRow.income) || 0) : 0;
+        const expVal = mRow ? (Number(mRow.expense) || monthExpenseFromTx) : monthExpenseFromTx;
+        const balVal = mRow && mRow.balance !== undefined ? Number(mRow.balance) : (incVal - expVal);
+        const recentLines = monthTx.slice().sort((a, b) => (b.date || '').localeCompare(a.date || '')).slice(0, 5)
+          .map(t => `• ${String(t.date || '').slice(5)} ${t.merchant || '-'} ${fmtWon(t.amount)}`);
+
+        return `📒 ${year}년 ${month}월 가계부 요약\n• 수입: ${fmtWon(incVal)}\n• 지출: ${fmtWon(expVal)}\n• 잔액: ${fmtWon(balVal)}${recentLines.length ? `\n\n최근 지출\n${recentLines.join('\n')}` : ''}`;
+      }
+
+      async function resolveLiveData(agent, userText) {
+        // Returns { summaryText, rawJson, handled }
+        if (agent.id === 'inventory') {
+          const isQuery = /재고|입고|출고|발주|세명|명성|금성|대진|별도|합계|현황|조회|품목|알려줘/.test(userText);
+          if (!isQuery) return { handled: false };
+          if (!state.invUrl) {
+            return {
+              handled: true,
+              errorReply: '설정에서 주문·재고 Apps Script URL을 넣어주시면 실시간으로 바로 조회할게요!'
+            };
+          }
+          const res = await fetchAppsScript(state.invUrl, state.invPin);
+          if (!res.ok) {
+            if (res.reason === 'API') return { handled: true, errorReply: `주문·재고 API 응답 오류: ${res.error} (PIN 확인 필요)` };
+            return { handled: true, errorReply: '주문·재고 시트에 연결하지 못했어요. 설정의 URL·권한(모든 사용자)·네트워크를 확인해 주세요.' };
+          }
+          return {
+            handled: true,
+            summaryText: formatInventorySummary(res.data, userText),
+            rawContext: res.data ? formatInventorySummary(res.data, userText) : ''
+          };
+        }
+
+        if (agent.id === 'ledger') {
+          const isClub = /모임|회비|미납/.test(userText);
+          const isLedger = /지출|수입|카드|실적|잔액|신한|국민|효원|가계부/.test(userText);
+
+          if (isClub) {
+            if (!state.clubUrl) {
+              return {
+                handled: true,
+                errorReply: '설정에서 모임회비 Apps Script URL을 넣어주시면 실시간으로 바로 조회할게요!'
+              };
+            }
+            const res = await fetchAppsScript(state.clubUrl, '');
+            if (!res.ok) {
+              return { handled: true, errorReply: '모임회비 시트에 연결하지 못했어요. 설정의 URL·네트워크(CORS) 상태를 확인해 주세요.' };
+            }
+            return {
+              handled: true,
+              summaryText: formatClubSummary(res.data, userText),
+              rawContext: formatClubSummary(res.data, userText)
+            };
+          }
+
+          if (isLedger) {
+            if (!state.ledgerUrl) {
+              return {
+                handled: true,
+                errorReply: '설정에서 가계부 Apps Script URL을 넣어주시면 지출·수입·카드 실적을 실시간으로 바로 조회할게요!'
+              };
+            }
+            const res = await fetchAppsScript(state.ledgerUrl, state.ledgerPin);
+            if (!res.ok) {
+              if (res.reason === 'API') return { handled: true, errorReply: `가계부 API 응답 오류: ${res.error} (PIN 확인 필요)` };
+              return { handled: true, errorReply: '가계부 시트에 연결하지 못했어요. 설정의 URL·권한·네트워크를 확인해 주세요.' };
+            }
+            return {
+              handled: true,
+              summaryText: formatLedgerSummary(res.data, userText),
+              rawContext: formatLedgerSummary(res.data, userText)
+            };
+          }
+        }
+
+        return { handled: false };
       }
 
       // ===== RENDER ROOM LIST =====
@@ -1042,7 +1436,7 @@
         listEl.innerHTML = ROOMS.map(r => {
           const msgs = state.history[r.id] || [];
           const last = msgs[msgs.length - 1];
-          const preview = last ? last.text : '대화를 시작해 보세요.';
+          const preview = last ? String(last.text).replace(/\s+/g, ' ') : '대화를 시작해 보세요.';
           const time = last ? last.time : '';
           const unread = state.unread[r.id] || 0;
           const activeClass = state.activeRoomId === r.id ? ' active' : '';
@@ -1116,7 +1510,7 @@
                 <div class="msg-body-col">
                   <span class="msg-sender">${escapeHTML(m.sender || ag.name)}</span>
                   <div class="bubble-line">
-                    <div class="bubble">${escapeHTML(m.text)}</div>
+                    <div class="bubble${m.typing ? ' typing-bubble' : ''}">${escapeHTML(m.text)}</div>
                     <div class="meta-stack">
                       <span class="msg-time">${escapeHTML(m.time)}</span>
                     </div>
@@ -1129,7 +1523,6 @@
         area.innerHTML = html;
         area.scrollTop = area.scrollHeight;
 
-        // Render quick command chips for this room
         const tray = document.getElementById('quick-tray');
         const chips = room.isGroup ? room.chips : room.agent.chips;
         tray.innerHTML = '';
@@ -1145,7 +1538,6 @@
           tray.appendChild(btn);
         });
 
-        // Update drawer content
         document.getElementById('drawer-title').textContent = room.name;
         document.getElementById('drawer-role').textContent = room.isGroup ? room.role : room.agent.role;
         const links = room.isGroup ? room.links : room.agent.links;
@@ -1175,8 +1567,8 @@
       // ===== SMART ROUTING FOR GROUP CHAT =====
       function pickGroupResponders(text) {
         const hits = [];
-        if (/@가계부|지출|카드|회비|가계부|정산|신한|실적/.test(text)) hits.push(AGENTS.ledger);
-        if (/@주문|@재고|재고|입고|발주|세명|명성|금성|택배/.test(text)) hits.push(AGENTS.inventory);
+        if (/@가계부|지출|수입|카드|회비|모임|가계부|정산|신한|국민|효원|실적|잔액|미납/.test(text)) hits.push(AGENTS.ledger);
+        if (/@주문|@재고|재고|입고|출고|발주|세명|명성|금성|대진|별도|택배/.test(text)) hits.push(AGENTS.inventory);
         if (/@개발|코드|시안|배포|버전|sw\.js|Code_API|PWA/i.test(text)) hits.push(AGENTS.dev);
         if (/@릴스|릴스|영상|자막|해시태그|캡션|후킹/.test(text)) hits.push(AGENTS.reels);
         if (/@비서|@총괄|일정|결제|마감|메일|날씨|할일|브리핑/.test(text)) hits.push(AGENTS.secretary);
@@ -1184,10 +1576,13 @@
         return hits.slice(0, 2);
       }
 
-      async function askGemini(agent, userText) {
+      async function askGemini(agent, userText, liveContext) {
         if (!state.apiKey) return null;
         try {
-          const prompt = `당신은 카카오톡 업무 메신저 속 '${agent.name}'입니다. 역할: ${agent.role}. 직장 메신저처럼 친근하고 실무적으로 1~2문장 이내로 짧게 답장하세요.\n\n메시지: ${userText}`;
+          const ctxBlock = liveContext
+            ? `\n\n[실시간 시트 조회 데이터 — 이 숫자만 정확히 근거로 답변하세요]\n${liveContext}`
+            : '';
+          const prompt = `당신은 카카오톡 업무 메신저 속 '${agent.name}'입니다. 역할: ${agent.role}. 직장 메신저처럼 친근하고 실무적으로 간결하게 답장하세요. 숫자/목록이 있으면 보기 좋게 줄바꿈으로 정리하세요.${ctxBlock}\n\n사용자 메시지: ${userText}`;
           const res = await fetch(
             `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(state.apiKey)}`,
             {
@@ -1229,17 +1624,43 @@
         renderRoomList();
         renderActiveRoom();
 
-        // Sequential agent replies (removes read '1' indicator!)
         for (let i = 0; i < responders.length; i++) {
           const ag = responders[i];
-          const aiReply = await askGemini(ag, text);
-          await new Promise(resolve => setTimeout(resolve, aiReply ? 250 : (800 + i * 500)));
+          const typingId = 't_' + Date.now() + '_' + i;
 
-          // Clear '1' unread flag on the user message when first reply arrives
+          state.history[roomId].push({
+            id: typingId,
+            kind: 'bot',
+            agentId: ag.id,
+            sender: ag.name,
+            text: (ag.id === 'ledger' || ag.id === 'inventory') ? '시트 조회 중…' : '입력 중…',
+            time: formatTime(),
+            typing: true
+          });
+          if (state.activeRoomId === roomId) renderActiveRoom();
+
+          const live = await resolveLiveData(ag, text);
+          let replyText = '';
+
+          if (live.handled && live.errorReply) {
+            replyText = live.errorReply;
+          } else {
+            const aiReply = await askGemini(ag, text, live.handled ? live.rawContext : '');
+            if (aiReply) {
+              replyText = aiReply;
+            } else if (live.handled && live.summaryText) {
+              replyText = live.summaryText;
+            } else {
+              await new Promise(resolve => setTimeout(resolve, 450 + i * 250));
+              replyText = ag.reply(text);
+            }
+          }
+
+          // Remove typing indicator & clear read '1' flag
+          state.history[roomId] = state.history[roomId].filter(m => m.id !== typingId);
           const targetMsg = state.history[roomId].find(m => m.id === msgId);
           if (targetMsg) targetMsg.unread = false;
 
-          const replyText = aiReply || ag.reply(text);
           state.history[roomId].push({
             id: 'r_' + Date.now() + '_' + i,
             kind: 'bot',
@@ -1272,7 +1693,6 @@
         document.getElementById('app-shell').classList.remove('mobile-chat-open');
       });
 
-      // Shortcut Drawer
       const drawer = document.getElementById('drawer-backdrop');
       document.getElementById('btn-drawer').addEventListener('click', () => drawer.classList.add('open'));
       document.getElementById('btn-drawer-close').addEventListener('click', () => drawer.classList.remove('open'));
@@ -1290,8 +1710,17 @@
 
       // Settings Modal
       const stModal = document.getElementById('settings-modal');
-      document.getElementById('btn-settings').addEventListener('click', () => {
+      function syncModalInputs() {
         document.getElementById('api-key-input').value = state.apiKey;
+        document.getElementById('ledger-url-input').value = state.ledgerUrl;
+        document.getElementById('ledger-pin-input').value = state.ledgerPin;
+        document.getElementById('inv-url-input').value = state.invUrl;
+        document.getElementById('inv-pin-input').value = state.invPin;
+        document.getElementById('club-url-input').value = state.clubUrl;
+        renderModePill();
+      }
+      document.getElementById('btn-settings').addEventListener('click', () => {
+        syncModalInputs();
         stModal.classList.add('open');
       });
       document.getElementById('btn-key-close').addEventListener('click', () => stModal.classList.remove('open'));
@@ -1300,17 +1729,36 @@
       });
       document.getElementById('btn-key-save').addEventListener('click', () => {
         state.apiKey = document.getElementById('api-key-input').value.trim();
-        try { localStorage.setItem(STORE.apiKey, state.apiKey); } catch (e) {}
+        state.ledgerUrl = document.getElementById('ledger-url-input').value.trim();
+        state.ledgerPin = document.getElementById('ledger-pin-input').value.trim();
+        state.invUrl = document.getElementById('inv-url-input').value.trim();
+        state.invPin = document.getElementById('inv-pin-input').value.trim();
+        state.clubUrl = document.getElementById('club-url-input').value.trim();
+
+        saveStr(STORE.apiKey, state.apiKey);
+        saveStr(STORE.ledgerUrl, state.ledgerUrl);
+        saveStr(STORE.ledgerPin, state.ledgerPin);
+        saveStr(STORE.invUrl, state.invUrl);
+        saveStr(STORE.invPin, state.invPin);
+        saveStr(STORE.clubUrl, state.clubUrl);
+
         renderModePill();
         stModal.classList.remove('open');
-        showToast(state.apiKey ? 'Gemini AI 모드 활성화!' : '체험 응답 모드로 전환됨');
+        showToast('연동 설정을 저장했어요');
       });
       document.getElementById('btn-key-clear').addEventListener('click', () => {
         state.apiKey = '';
-        document.getElementById('api-key-input').value = '';
-        try { localStorage.removeItem(STORE.apiKey); } catch (e) {}
-        renderModePill();
-        showToast('API 키를 삭제했어요');
+        state.ledgerUrl = '';
+        state.ledgerPin = '';
+        state.invUrl = '';
+        state.invPin = '';
+        state.clubUrl = DEFAULT_CLUB_API_URL;
+        [STORE.apiKey, STORE.ledgerUrl, STORE.ledgerPin, STORE.invUrl, STORE.invPin].forEach(k => {
+          try { localStorage.removeItem(k); } catch (e) {}
+        });
+        saveStr(STORE.clubUrl, DEFAULT_CLUB_API_URL);
+        syncModalInputs();
+        showToast('초기화했어요 (모임회비 기본 URL 유지)');
       });
 
       document.addEventListener('keydown', (e) => {
